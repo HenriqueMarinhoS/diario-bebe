@@ -70,18 +70,43 @@ function totais(ini) {
 }
 
 /* ---------- previsão: só com o histórico do próprio bebê ---------- */
-function previsao(ultimoSono) {
-  const idade = idadeDias();
-  if (idade === null || idade < 90) return 'Previsão de soneca: ainda não. Antes dos 3 meses o sono é muito irregular.';
-  const sonos = lista().filter(e => e.type === 'sono' && e.end).reverse(), v = [];
+// intervalos acordada durante o dia (entre um sono e o seguinte), do mais antigo ao mais novo
+function intervalos() {
+  const sonos = lista().filter(e => e.type === 'sono').reverse(), v = [];
   for (let i = 1; i < sonos.length; i++) {
-    const a = sonos[i - 1].end, gap = sonos[i].start - a;
-    if (a > Date.now() - 14 * DIA && !ehNoite(a) && gap > 15 * MIN && gap < 6 * 60 * MIN) v.push(gap);
+    const de = sonos[i - 1].end, ms = de ? sonos[i].start - de : 0;
+    if (de && !ehNoite(de) && ms > 15 * MIN && ms < 6 * 60 * MIN) v.push({ de, ms });
   }
-  if (v.length < 10 || !ultimoSono) return `Previsão de soneca: juntando dados (${v.length} de 10 intervalos).`;
-  v.sort((a, b) => a - b);
-  const de = ultimoSono.end + v[Math.floor(v.length * .25)], ate = ultimoSono.end + v[Math.floor(v.length * .75)];
-  return `Próxima soneca provável entre ${hora(de)} e ${hora(ate)} (estimativa).`;
+  return v;
+}
+// faixa mais comum (metade central) dos 14 dias anteriores a um momento; precisa de 10 intervalos
+function faixa(v, ate) {
+  const a = v.filter(x => x.de < ate && x.de >= ate - 14 * DIA).map(x => x.ms).sort((a, b) => a - b);
+  return a.length < 10 ? null : { min: a[Math.floor(a.length * .25)], max: a[Math.floor(a.length * .75)], n: a.length };
+}
+// refaz as previsões passadas, cada uma só com o que se sabia na hora, e confere com o que aconteceu
+function acertos(v) {
+  const r = [];
+  for (const x of v) {
+    const f = faixa(v, x.de);
+    if (f) r.push(x.ms >= f.min - 10 * MIN && x.ms <= f.max + 10 * MIN);
+  }
+  const u = r.slice(-10);
+  return { total: u.length, ok: u.filter(Boolean).length };
+}
+function previsao(ultimoSono, dormindo) {
+  const v = intervalos(), f = faixa(v, Date.now() + 1);
+  if (!f) {
+    const n = v.filter(x => x.de >= Date.now() - 14 * DIA).length;
+    return `Padrão de sono: juntando dados (${n} de 10 intervalos acordada durante o dia).`;
+  }
+  const padrao = `Nos últimos dias ela costumou ficar acordada entre ${dur(f.min)} e ${dur(f.max)} durante o dia.`;
+  const a = acertos(v), placar = a.total ? ` O app acertou ${a.ok} das últimas ${a.total}.` : '';
+  if (a.total < 10 || a.ok < 6) return `${padrao}<br>Previsão ainda desligada: liga quando acertar 6 de 10 testes.${placar}`;
+  if (f.max - f.min > 60 * MIN) return `${padrao}<br>Previsão desligada: o horário ainda varia demais.`;
+  if (dormindo || !ultimoSono || ehNoite(ultimoSono.end)) return `${padrao}${placar}`;
+  const folga = Math.max(0, 20 * MIN - (f.max - f.min)) / 2; // nunca mostra faixa menor que 20 minutos
+  return `<b>Próxima soneca provável entre ${hora(ultimoSono.end + f.min - folga)} e ${hora(ultimoSono.end + f.max + folga)}</b> (estimativa).<br>${padrao}${placar}<br>Se ela der sinais de sono antes, sigam os sinais.`;
 }
 
 /* ---------- telas ---------- */
@@ -108,7 +133,7 @@ function telaHoje() {
   return `<h1>${esc(perfil.nome || 'Diário do Bebê')}</h1><div class="sub">${idade === null ? 'Preencha o nome e o nascimento em Ajustes' : idade + ' dias de vida'}</div>
   ${cSono}${cMama}${cFral}
   <h2>HOJE</h2><div class="card">😴 ${dur(r.dia + r.noite)} <span class="sub">(diurno ${dur(r.dia)}, noturno ${dur(r.noite)})</span><br>🤱 Mamadas: ${r.mamadas} <span class="sub">(E ${dur(r.E)}, D ${dur(r.D)}, mamadeira ${r.ml} ml)</span><br>🧷 Fraldas: ${r.fraldas} <span class="sub">(${r.xixi} com xixi, ${r.coco} com cocô)</span></div>
-  <p class="sub" style="margin-top:12px">${previsao(us)}</p>`;
+  <p class="sub" style="margin-top:12px">${previsao(us, !!sono)}</p>`;
 }
 
 function telaHist() {
