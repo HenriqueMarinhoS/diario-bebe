@@ -157,7 +157,7 @@ function telaSemana() {
 function telaAjustes() {
   const nuvem = !window.FIREBASE_CONFIG ? '<p class="sub">A sincronização entre os dois celulares ainda não foi ligada.</p>'
     : usuario ? `<p class="sub">Conectado como ${esc(usuario.email)}</p><button data-a="sair">Sair</button>`
-      : '<label>E-mail</label><input id="email" type="email"><label>Senha</label><input id="senha" type="password"><button data-a="entrar" class="sono" style="width:100%;margin-top:10px">Entrar</button><button data-a="criar" style="width:100%;margin-top:8px">Primeira vez: criar meu acesso</button>';
+      : '<label>E-mail</label><input id="email" type="email"><label>Senha</label><input id="senha" type="password"><button data-a="entrar" class="sono" style="width:100%;margin-top:10px">Entrar</button>';
   return `<h1>Ajustes</h1><div class="card"><label>Nome do bebê</label><input id="nome" value="${esc(perfil.nome)}"><label>Data de nascimento</label><input id="nasc" type="date" value="${esc(perfil.nasc)}"><button data-a="perfil" style="width:100%;margin-top:10px">Salvar</button></div>
   <div class="card"><b>Sincronização</b><p class="sub">${esc(status)}</p>${nuvem}</div>
   <div class="card"><b>Cópia de segurança</b><div class="row" style="margin-top:8px"><button data-a="exportar">Salvar cópia</button><button data-a="importar">Restaurar</button></div><input id="arq" type="file" accept=".json" hidden></div>`;
@@ -226,10 +226,6 @@ const acoes = {
   perfil: () => { const p = { nome: $('#nome').value.trim(), nasc: $('#nasc').value }; document.activeElement.blur(); salvarPerfil(p); },
   entrar: () => firebase.auth().signInWithEmailAndPassword($('#email').value.trim(), $('#senha').value)
     .then(() => { document.activeElement.blur(); desenhar(); }).catch(() => alert('E-mail ou senha não conferem, ou está sem internet.')),
-  criar: () => firebase.auth().createUserWithEmailAndPassword($('#email').value.trim(), $('#senha').value)
-    .then(() => { document.activeElement.blur(); desenhar(); })
-    .catch(e => alert(e.code === 'auth/weak-password' ? 'A senha precisa de pelo menos 6 caracteres.'
-      : e.code === 'auth/email-already-in-use' ? 'Esse e-mail já tem acesso. Use "Entrar".' : 'Não consegui criar o acesso. Confira o e-mail e a internet.')),
   sair: () => firebase.auth().signOut(),
   exportar: () => {
     const a = document.createElement('a');
