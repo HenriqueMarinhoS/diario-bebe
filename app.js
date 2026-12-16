@@ -279,6 +279,7 @@ async function ligarNuvem() {
     parar.push(base().onSnapshot(d => {
       const p = d.data() && d.data().perfil;
       if (p && p.updated > perfil.updated) { perfil = p; guardar(); desenhar(); }
+      else if (!d.metadata.fromCache && perfil.updated > (p ? p.updated : 0)) base().set({ perfil }).catch(erroSync);
     }, erroSync));
   });
 }

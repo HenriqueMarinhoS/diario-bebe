@@ -1,4 +1,4 @@
-const C = 'bebe-202612160118';
+const C = 'bebe-202612160130';
 const ARQ = ['./', 'index.html', 'app.js', 'config.js', 'manifest.webmanifest', 'icone.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(ARQ))); });
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
