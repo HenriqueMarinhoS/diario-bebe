@@ -109,6 +109,25 @@ function previsao(ultimoSono, dormindo) {
   return `<b>Próxima soneca provável entre ${hora(ultimoSono.end + f.min - folga)} e ${hora(ultimoSono.end + f.max + folga)}</b> (estimativa).<br>${padrao}${placar}<br>Se ela der sinais de sono antes, sigam os sinais.`;
 }
 
+/* ---------- acerto em tempo real (positivo = começou antes) ---------- */
+function ajustar(tipo, min) {
+  const e = aberto(tipo); if (!e) return;
+  let ms = min * MIN;
+  if (tipo === 'mamada') { // o tempo entra no peito em uso (ou no último, se pausado)
+    const t = lados(e), l = e.lado || e.ultimo;
+    ms = Math.max(ms, -t[l]);
+    t[l] += ms;
+    return salvar({ ...e, start: e.start - ms, tE: t.E, tD: t.D, desde: e.lado ? Date.now() : null });
+  }
+  let ini = Math.min(e.start - ms, Date.now());
+  const ant = lista().find(x => x.type === tipo && x.end && x.start < e.start);
+  if (ant && ms > 0) ini = Math.max(ini, Math.min(ant.end, e.start)); // não invade o sono anterior
+  if (ini === e.start) { if (ms > 0) alert('O sono anterior terminou às ' + hora(ant.end) + '.'); return; }
+  salvar({ ...e, start: ini });
+}
+const controles = (e, acao, texto) => `<div class="sub" style="margin-top:10px">${texto}</div><div class="row ajuste">${[-5, -1, 1, 5, 15].map(n =>
+  `<button data-a="${acao}" data-v="${n}">${n > 0 ? '+' : '−'}${Math.abs(n)}</button>`).join('')}</div><button class="link" data-a="editar" data-v="${esc(e.id)}">✏️ Acertar o horário exato</button>`;
+
 /* ---------- telas ---------- */
 function telaHoje() {
   const sono = aberto('sono'), mama = aberto('mamada');
@@ -117,14 +136,14 @@ function telaHoje() {
   const ha = (e, campo) => e ? 'há ' + dur(Date.now() - e[campo]) : 'sem registro';
 
   const cSono = sono
-    ? `<div class="card"><div class="sub">Dormindo desde ${hora(sono.start)}</div><div class="timer" data-desde="${sono.start}">${relogio(Date.now() - sono.start)}</div><button class="sono big" style="width:100%" data-a="acordou">☀️ Acordou</button></div>`
+    ? `<div class="card"><div class="sub">Dormindo desde ${hora(sono.start)}</div><div class="timer" data-desde="${sono.start}">${relogio(Date.now() - sono.start)}</div>${controles(sono, 'ajSono', 'Dormiu antes? Some os minutos:')}<button class="sono big" style="width:100%" data-a="acordou">☀️ Acordou</button></div>`
     : `<div class="card"><div class="sub">Acordada ${us ? 'há ' + dur(Date.now() - us.end) : '(sem registro)'}</div><button class="sono big" style="width:100%;margin-top:8px" data-a="dormiu">😴 Dormiu</button></div>`;
 
   let cMama;
   if (mama) {
     const t = lados(mama);
     cMama = `<div class="card"><div class="sub">Mamando desde ${hora(mama.start)} ${mama.lado ? '' : '(pausado)'}</div><div class="row" style="margin:8px 0">${['E', 'D'].map(l =>
-      `<button class="big ${mama.lado === l ? 'mama' : ''}" data-a="lado" data-v="${l}">${l === 'E' ? 'Esquerdo' : 'Direito'}<br><span data-lado="${l}">${relogio(t[l])}</span></button>`).join('')}</div><div class="row"><button data-a="pausa">Pausar</button><button class="mama" data-a="fimMama">Terminar</button></div></div>`;
+      `<button class="big ${mama.lado === l ? 'mama' : ''}" data-a="lado" data-v="${l}">${l === 'E' ? 'Esquerdo' : 'Direito'}<br><span data-lado="${l}">${relogio(t[l])}</span></button>`).join('')}</div>${controles(mama, 'ajMama', 'Começou antes? Some os minutos no peito ' + ((mama.lado || mama.ultimo) === 'E' ? 'esquerdo:' : 'direito:'))}<div class="row"><button data-a="pausa">Pausar</button><button class="mama" data-a="fimMama">Terminar</button></div></div>`;
   } else {
     cMama = `<div class="card"><div class="sub">Última mamada ${ha(um, 'start')}${um && um.ultimo ? ' · terminou no ' + (um.ultimo === 'E' ? 'esquerdo' : 'direito') : ''}</div><div class="row" style="margin-top:8px"><button class="mama big" data-a="peito" data-v="E">Peito E</button><button class="mama big" data-a="peito" data-v="D">Peito D</button><button class="mama big" data-a="mamadeira">🍼</button></div></div>`;
   }
@@ -182,16 +201,27 @@ function formulario(e, ehNovo) {
   dlg.showModal();
   $('#f-x').onclick = () => dlg.close();
   if (!ehNovo) $('#f-del').onclick = () => { if (confirm('Apagar este registro?')) { salvar({ ...e, deleted: true, end: e.end || Date.now() }); dlg.close(); } };
+  const antes = id => $(id) && $(id).value, orig = { ini: antes('#f-ini'), fim: antes('#f-fim'), e: antes('#f-e'), d: antes('#f-d') };
   $('#f-ok').onclick = () => {
-    const ini = new Date($('#f-ini').value).getTime();
+    const atual = eventos[e.id] || e; // o outro celular pode ter mexido enquanto o formulário estava aberto
+    const mudou = (id, k) => $(id).value !== orig[k];
+    const ini = mudou('#f-ini', 'ini') ? new Date($('#f-ini').value).getTime() : atual.start; // o campo não guarda segundos
     if (!ini || ini > Date.now() + 5 * MIN) return alert('Confira o horário de início.');
-    const n = { ...e, start: ini };
+    const n = { ...atual, start: ini };
     if (e.type === 'sono') {
       const v = $('#f-fim').value;
-      n.end = v ? new Date(v).getTime() : null;
+      if (mudou('#f-fim', 'fim')) n.end = v ? new Date(v).getTime() : null;
       if (n.end && n.end <= ini) return alert('O fim precisa ser depois do início.');
     } else if (e.type === 'fralda') { n.tipo = $('#f-tipo').value; n.end = ini; }
     else if (e.modo === 'mamadeira') { n.ml = +$('#f-ml').value || 0; n.leite = $('#f-leite').value; n.end = ini; }
+    else if (!atual.end && !ehNovo) { // em andamento: continua contando
+      const t = lados(atual), l = atual.lado || atual.ultimo;
+      if (mudou('#f-e', 'e') || mudou('#f-d', 'd')) {
+        if (mudou('#f-e', 'e')) t.E = (+$('#f-e').value || 0) * MIN;
+        if (mudou('#f-d', 'd')) t.D = (+$('#f-d').value || 0) * MIN;
+      } else t[l] = Math.max(0, t[l] + atual.start - ini); // só mudou o início: a diferença vai para o peito em uso
+      n.tE = t.E; n.tD = t.D; n.desde = atual.lado ? Date.now() : null;
+    }
     else {
       n.tE = (+$('#f-e').value || 0) * MIN; n.tD = (+$('#f-d').value || 0) * MIN;
       n.lado = null; n.desde = null; n.end = ini + n.tE + n.tD; n.ultimo = e.ultimo || (n.tD ? 'D' : 'E');
@@ -211,6 +241,8 @@ const acoes = {
   peito: l => aberto('mamada') || salvar(novo({ type: 'mamada', modo: 'peito', start: Date.now(), end: null, tE: 0, tD: 0, lado: l, desde: Date.now(), ultimo: l })),
   lado: l => salvar(troca(aberto('mamada'), l)),
   pausa: () => salvar(troca(aberto('mamada'), null)),
+  ajSono: v => ajustar('sono', +v),
+  ajMama: v => ajustar('mamada', +v),
   fimMama: () => salvar({ ...troca(aberto('mamada'), null), end: Date.now() }),
   mamadeira: () => formulario(novo({ type: 'mamada', modo: 'mamadeira', start: Date.now(), ml: '', leite: 'Fórmula' }), true),
   fralda: v => salvar(novo({ type: 'fralda', tipo: v, start: Date.now(), end: Date.now() })),
