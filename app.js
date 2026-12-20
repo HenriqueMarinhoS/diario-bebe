@@ -111,14 +111,20 @@ function previsao(ultimoSono, dormindo) {
 }
 
 /* ---------- acerto em tempo real ---------- */
-// Mamada: positivo = começou antes; o tempo entra no peito em uso (ou no último, se pausado).
-function ajustar(min) {
+// Mamada em curso: o botão move a hora em que começou, no relógio (− = mais cedo, + = mais tarde).
+// A diferença entra (ou sai) do peito que está em uso.
+function moverInicioMama(min) {
   const e = aberto('mamada'); if (!e) return;
-  let ms = min * MIN;
   const t = lados(e), l = e.lado || e.ultimo;
-  ms = Math.max(ms, -t[l]);
-  t[l] += ms;
-  salvar({ ...e, start: e.start - ms, tE: t.E, tD: t.D, desde: e.lado ? Date.now() : null });
+  const ant = lista().find(x => x.type === 'mamada' && x.end && x.start < e.start);
+  const piso = ant ? Math.min(ant.end, e.start) : -Infinity;
+  let ms = min * MIN;
+  ms = Math.min(ms, Date.now() - e.start, t[l]); // não passa de agora nem tira mais do que o peito já tem
+  let ini = e.start + ms;
+  if (ini < piso) { alert('A mamada anterior terminou às ' + hora(ant.end) + '.'); ini = piso; ms = ini - e.start; }
+  if (!ms) return;
+  t[l] -= ms;
+  salvar({ ...e, start: ini, tE: t.E, tD: t.D, desde: e.lado ? Date.now() : null });
 }
 // Sono: o botão move a hora em que dormiu, no relógio (− = mais cedo, + = mais tarde).
 function moverInicioSono(min) {
@@ -129,8 +135,8 @@ function moverInicioSono(min) {
   if (ini < piso) { alert('O sono anterior terminou às ' + hora(ant.end) + '.'); ini = piso; }
   if (ini !== e.start) salvar({ ...e, start: ini });
 }
-const controles = (e, acao, texto) => `<div class="dica">${texto}</div><div class="row">${[-5, -1, 1, 5, 15].map(n =>
-  `<button data-a="${acao}" data-v="${n}">${n > 0 ? '+' : '−'}${Math.abs(n)}</button>`).join('')}</div><button class="link" data-a="editar" data-v="${esc(e.id)}">✏️ Acertar o horário exato</button>`;
+const controles = (e, acao, texto, rotulo = '✏️ Acertar o horário exato') => `<div class="dica">${texto}</div><div class="row">${[-15, -5, -1, 1, 5].map(n =>
+  `<button data-a="${acao}" data-v="${n}">${n > 0 ? '+' : '−'}${Math.abs(n)}</button>`).join('')}</div><button class="link" data-a="editar" data-v="${esc(e.id)}">${rotulo}</button>`;
 
 /* ---------- telas ---------- */
 // botões de acerto do horário: − = mais cedo no relógio, + = mais tarde
@@ -176,7 +182,7 @@ function telaHoje() {
   if (mama) {
     const t = lados(mama);
     cMama = `<div class="card">${cab('mama', '🤱', 'Mamando', `desde <b>${hora(mama.start)}</b>${mama.lado ? '' : ' · pausado'}`)}<div class="mamando">${['E', 'D'].map(l =>
-      `<button class="${mama.lado === l ? 'on' : ''}" data-a="lado" data-v="${l}">${l === 'E' ? 'Esquerdo' : 'Direito'}<br><span data-lado="${l}">${relogio(t[l])}</span></button>`).join('')}</div>${controles(mama, 'ajMama', 'Começou antes? Some os minutos no peito ' + ((mama.lado || mama.ultimo) === 'E' ? 'esquerdo:' : 'direito:'))}<div class="row" style="margin-top:6px"><button data-a="pausa">Pausar</button><button class="btn-mama" data-a="fimMama">Terminar</button></div></div>`;
+      `<button class="${mama.lado === l ? 'on' : ''}" data-a="lado" data-v="${l}">${l === 'E' ? 'Esquerdo' : 'Direito'}<br><span data-lado="${l}">${relogio(t[l])}</span></button>`).join('')}</div>${controles(mama, 'ajMama', `Começou às <b>${hora(mama.start)}</b>. Registrou depois? Acerte a hora em que começou (o tempo vai para o peito ${(mama.lado || mama.ultimo) === 'E' ? 'esquerdo' : 'direito'}):`, '✏️ Já terminou? Acertar início e fim')}<div class="row" style="margin-top:6px"><button data-a="pausa">Pausar</button><button class="btn-mama" data-a="fimMama">Terminar</button></div></div>`;
   } else {
     cMama = `<div class="card">${cab('mama', '🤱', 'Mamada', `última ${ha(um, 'start')}${um && um.ultimo ? ' · terminou no ' + (um.ultimo === 'E' ? 'esquerdo' : 'direito') : ''}`)}<div class="row" style="margin-top:12px"><button class="btn-mama big" data-a="peito" data-v="E">Peito E</button><button class="btn-mama big" data-a="peito" data-v="D">Peito D</button><button class="btn-mama big" data-a="mamadeira">🍼</button></div></div>`;
   }
@@ -248,30 +254,54 @@ function desenhar() {
 
 /* ---------- formulário de edição ---------- */
 const lerCampo = id => { const v = $(id) && $(id).value; return v ? new Date(v).getTime() : null; };
+const ehPeito = () => !!$('#f-e');
+const somaPeito = () => ((+$('#f-e').value || 0) + (+$('#f-d').value || 0)) * MIN;
 function atualizaTempos() {
-  const a = lerCampo('#f-ini'), b = lerCampo('#f-fim');
-  const tt = t => t ? `${hora(t)} <small>${quando(t)}</small>` : '<small>ainda dormindo</small>';
+  const a = lerCampo('#f-ini'), b = lerCampo('#f-fim'), peito = ehPeito();
+  const tt = t => t ? `${hora(t)} <small>${quando(t)}</small>` : `<small>${peito ? 'ainda mamando' : 'ainda dormindo'}</small>`;
   if ($('#t-ini')) $('#t-ini').innerHTML = tt(a);
   if ($('#t-fim')) {
     $('#t-fim').innerHTML = tt(b);
-    $('#t-dur').textContent = a && b ? (b > a ? 'Dormiu por ' + dur(b - a) : 'O fim precisa ser depois do início') : '';
+    $('#t-dur').textContent = a && b ? (b > a ? (peito ? 'No peito por ' : 'Dormiu por ') + dur(b - a) : 'O fim precisa ser depois do início') : '';
   }
+  const d = $('#dlg'); d._ini = a; d._fim = b;
+}
+// Mamada no peito: início e fim se movem sozinhos; a diferença vai para o peito usado por último.
+function sincPeito(campo, antes, depois) {
+  if (!ehPeito() || !antes || !depois) return;
+  const fe = $('#f-e'), fd = $('#f-d'), e_ = +fe.value || 0, d_ = +fd.value || 0;
+  const alvo = e_ && !d_ ? fe : d_ && !e_ ? fd : ($('#dlg').dataset.ult === 'D' ? fd : fe);
+  const delta = campo === 'ini' ? antes - depois : depois - antes;
+  const outro = alvo === fe ? fd : fe, novo_ = (+alvo.value || 0) * MIN + delta;
+  alvo.value = Math.round(Math.max(0, novo_) / MIN);
+  if (novo_ < 0) outro.value = Math.round(Math.max(0, (+outro.value || 0) * MIN + novo_) / MIN); // o que faltou sai do outro peito
+  if ($('#f-fim').value && $('#f-ini').value) $('#f-fim').value = paraInput(lerCampo('#f-ini') + somaPeito());
 }
 function formulario(e, ehNovo) {
   const t = lados(e), op = (v, n, atual) => `<option value="${v}" ${v === atual ? 'selected' : ''}>${n}</option>`;
-  const sono = e.type === 'sono';
+  const sono = e.type === 'sono', peito = e.type === 'mamada' && e.modo === 'peito', aberta = !e.end && !ehNovo;
   const titulo = { sono: 'Sono', mamada: e.modo === 'mamadeira' ? 'Mamadeira' : 'Peito', fralda: 'Fralda' }[e.type];
-  let corpo = `<div class="tbloco"><div class="trot">${sono ? 'Dormiu às' : 'Horário'}</div><div class="thora" id="t-ini"></div>${passos('passo', 'ini:')}</div>`;
-  if (sono) corpo += `<div class="tbloco"><div class="trot">Acordou às</div><div class="thora" id="t-fim"></div>${passos('passo', 'fim:')}<div class="extras"><button data-a="fimAgora">Agora</button><button data-a="fimVazio">Ainda dormindo</button></div></div><div class="durou" id="t-dur"></div>`;
+  let corpo = `<div class="tbloco"><div class="trot">${sono ? 'Dormiu às' : peito ? 'Começou às' : 'Horário'}</div><div class="thora" id="t-ini"></div>${passos('passo', 'ini:')}</div>`;
+  if (sono || peito) corpo += `<div class="tbloco"><div class="trot">${sono ? 'Acordou às' : 'Terminou às'}</div><div class="thora" id="t-fim"></div>${passos('passo', 'fim:')}<div class="extras"><button data-a="fimAgora">Agora</button>${sono || aberta ? `<button data-a="fimVazio">${sono ? 'Ainda dormindo' : 'Ainda mamando'}</button>` : ''}</div></div><div class="durou" id="t-dur"></div>`;
   if (e.type === 'fralda') corpo += `<label>Tipo</label><select id="f-tipo">${op('xixi', 'Xixi', e.tipo)}${op('coco', 'Cocô', e.tipo)}${op('ambos', 'Ambos', e.tipo)}</select>`;
   if (e.type === 'mamada' && e.modo === 'mamadeira') corpo += `<label>Volume (ml)</label><input type="number" inputmode="numeric" min="0" id="f-ml" value="${esc(e.ml)}"><label>Leite</label><select id="f-leite">${op('Leite materno', 'Leite materno', e.leite)}${op('Fórmula', 'Fórmula', e.leite)}</select>`;
-  if (e.type === 'mamada' && e.modo === 'peito') corpo += `<div class="row"><div><label>Esquerdo (min)</label><input type="number" min="0" id="f-e" value="${Math.round(t.E / MIN)}"></div><div><label>Direito (min)</label><input type="number" min="0" id="f-d" value="${Math.round(t.D / MIN)}"></div></div>`;
-  corpo += `<details class="exato"><summary>Digitar o horário exato</summary><label>${sono ? 'Início' : 'Horário'}</label><input type="datetime-local" id="f-ini" value="${paraInput(e.start)}">${sono ? `<label>Fim (vazio = ainda dormindo)</label><input type="datetime-local" id="f-fim" value="${paraInput(e.end)}">` : ''}</details>`;
+  if (e.type === 'mamada' && e.modo === 'peito') corpo += `<div class="row"><div><label>Esquerdo (minutos)</label><input type="number" min="0" id="f-e" value="${Math.round(t.E / MIN)}"></div><div><label>Direito (minutos)</label><input type="number" min="0" id="f-d" value="${Math.round(t.D / MIN)}"></div></div>`;
+  corpo += `<details class="exato"><summary>Digitar o horário exato</summary><label>${sono ? 'Início' : 'Horário'}</label><input type="datetime-local" id="f-ini" value="${paraInput(e.start)}">${sono || peito ? `<label>Fim${sono ? ' (vazio = ainda dormindo)' : aberta ? ' (vazio = ainda mamando)' : ''}</label><input type="datetime-local" id="f-fim" value="${paraInput(e.end)}">` : ''}</details>`;
+  if (peito) corpo += `<div class="sub" style="margin-top:8px">Mexer no início ou no fim acerta os minutos do peito sozinho. Se quiser, corrija os minutos acima.</div>`;
   const dlg = $('#dlg');
   dlg.innerHTML = `<div class="tit">${titulo}</div><div class="sub">${ehNovo ? 'Novo registro' : 'Acertar registro'}</div>${corpo}<div class="row" style="margin-top:16px">${ehNovo ? '' : '<button id="f-del">Apagar</button>'}<button id="f-x">Cancelar</button><button id="f-ok" class="btn-sono">Salvar</button></div>`;
-  dlg.oninput = atualizaTempos;
+  dlg.dataset.ult = e.lado || e.ultimo || 'E';
   dlg.showModal();
   atualizaTempos();
+  dlg.oninput = ev => {
+    if (peito) {
+      const id = ev.target.id, ini = lerCampo('#f-ini'), fim = lerCampo('#f-fim');
+      if (id === 'f-ini') sincPeito('ini', dlg._ini, ini);
+      else if (id === 'f-fim') sincPeito('fim', dlg._fim || (dlg._ini + somaPeito()), fim);
+      else if ((id === 'f-e' || id === 'f-d') && fim && ini) $('#f-fim').value = paraInput(ini + somaPeito());
+    }
+    atualizaTempos();
+  };
   $('#f-x').onclick = () => dlg.close();
   if (!ehNovo) $('#f-del').onclick = () => { if (confirm('Apagar este registro?')) { salvar({ ...e, deleted: true, end: e.end || Date.now() }); dlg.close(); } };
   const antes = id => $(id) && $(id).value, orig = { ini: antes('#f-ini'), fim: antes('#f-fim'), e: antes('#f-e'), d: antes('#f-d') };
@@ -290,17 +320,21 @@ function formulario(e, ehNovo) {
       if (!n.end && outro && outro.id !== e.id) return alert('Já existe um sono em andamento. Termine-o antes.');
     } else if (e.type === 'fralda') { n.tipo = $('#f-tipo').value; n.end = ini; }
     else if (e.modo === 'mamadeira') { n.ml = +$('#f-ml').value || 0; n.leite = $('#f-leite').value; n.end = ini; }
-    else if (!atual.end && !ehNovo) { // em andamento: continua contando
-      const t = lados(atual), l = atual.lado || atual.ultimo;
-      if (mudou('#f-e', 'e') || mudou('#f-d', 'd')) {
-        if (mudou('#f-e', 'e')) t.E = (+$('#f-e').value || 0) * MIN;
-        if (mudou('#f-d', 'd')) t.D = (+$('#f-d').value || 0) * MIN;
-      } else t[l] = Math.max(0, t[l] + atual.start - ini); // só mudou o início: a diferença vai para o peito em uso
-      n.tE = t.E; n.tD = t.D; n.desde = atual.lado ? Date.now() : null;
-    }
     else {
-      n.tE = (+$('#f-e').value || 0) * MIN; n.tD = (+$('#f-d').value || 0) * MIN;
-      n.lado = null; n.desde = null; n.end = ini + n.tE + n.tD; n.ultimo = e.ultimo || (n.tD ? 'D' : 'E');
+      const E = (+$('#f-e').value || 0) * MIN, D = (+$('#f-d').value || 0) * MIN, fimV = $('#f-fim').value;
+      if (!fimV && !atual.end && !ehNovo) { // continua mamando: segue contando
+        const t = lados(atual), l = atual.lado || atual.ultimo;
+        if (mudou('#f-e', 'e') || mudou('#f-d', 'd')) {
+          if (mudou('#f-e', 'e')) t.E = E;
+          if (mudou('#f-d', 'd')) t.D = D;
+        } else t[l] = Math.max(0, t[l] + atual.start - ini);
+        n.tE = t.E; n.tD = t.D; n.desde = atual.lado ? Date.now() : null;
+      } else { // terminada: o fim é o início mais os minutos de cada peito
+        if (!fimV) return alert('Informe quando terminou.');
+        n.tE = E; n.tD = D; n.lado = null; n.desde = null; n.end = ini + E + D;
+        n.ultimo = atual.lado || atual.ultimo || (D && !E ? 'D' : 'E');
+        if (n.end > Date.now() + 5 * MIN) return alert('Confira o horário: o fim está no futuro.');
+      }
     }
     salvar(n); dlg.close();
   };
@@ -318,15 +352,22 @@ const acoes = {
   lado: l => salvar(troca(aberto('mamada'), l)),
   pausa: () => salvar(troca(aberto('mamada'), null)),
   ajSono: v => moverInicioSono(+v),
-  ajMama: v => ajustar(+v),
+  ajMama: v => moverInicioMama(+v),
   soneca: () => formulario(novo({ type: 'sono', start: Date.now() - 60 * MIN, end: Date.now() }), true),
   passo: v => { // botões do editor: move só o início OU só o fim
-    const [campo, n] = v.split(':'), inp = $('#f-' + campo);
-    const base = inp.value ? new Date(inp.value).getTime() : Date.now();
-    inp.value = paraInput(Math.min(base + (+n) * MIN, Date.now() + 5 * MIN));
+    const [campo, n] = v.split(':'), inp = $('#f-' + campo), peito = ehPeito();
+    const base = inp.value ? new Date(inp.value).getTime() : peito && campo === 'fim' ? lerCampo('#f-ini') + somaPeito() : Date.now();
+    const novo_ = Math.min(base + (+n) * MIN, Date.now() + 5 * MIN);
+    inp.value = paraInput(novo_);
+    sincPeito(campo, base, novo_);
     atualizaTempos();
   },
-  fimAgora: () => { $('#f-fim').value = paraInput(Date.now()); atualizaTempos(); },
+  fimAgora: () => {
+    const base = lerCampo('#f-fim') || (ehPeito() ? lerCampo('#f-ini') + somaPeito() : null);
+    $('#f-fim').value = paraInput(Date.now());
+    sincPeito('fim', base, Date.now());
+    atualizaTempos();
+  },
   fimVazio: () => { $('#f-fim').value = ''; atualizaTempos(); },
   fimMama: () => salvar({ ...troca(aberto('mamada'), null), end: Date.now() }),
   mamadeira: () => formulario(novo({ type: 'mamada', modo: 'mamadeira', start: Date.now(), ml: '', leite: 'Fórmula' }), true),
