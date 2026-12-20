@@ -45,12 +45,13 @@ function lados(e) {
   if (!e.end && e.lado && e.desde) t[e.lado] += Date.now() - e.desde;
   return t;
 }
+// devolve [título, detalhe] de um registro, para a linha do dia
 function descrever(e) {
-  if (e.type === 'sono') return `😴 Sono ${ehNoite(e.start) ? 'noturno' : 'diurno'} · ${e.end ? dur(e.end - e.start) : 'dormindo'}`;
-  if (e.type === 'fralda') return `🧷 Fralda · ${{ xixi: 'xixi', coco: 'cocô', ambos: 'xixi e cocô' }[e.tipo]}`;
-  if (e.modo === 'mamadeira') return `🍼 Mamadeira · ${e.ml ? e.ml + ' ml' : 'sem volume'} · ${esc(e.leite)}`;
+  if (e.type === 'sono') return [`Sono ${ehNoite(e.start) ? 'noturno' : 'diurno'}`, e.end ? `${hora(e.start)} → ${hora(e.end)} · ${dur(e.end - e.start)}` : 'dormindo agora'];
+  if (e.type === 'fralda') return ['Fralda', { xixi: 'xixi', coco: 'cocô', ambos: 'xixi e cocô' }[e.tipo]];
+  if (e.modo === 'mamadeira') return ['Mamadeira', `${e.ml ? e.ml + ' ml' : 'sem volume'} · ${esc(e.leite)}`];
   const t = lados(e);
-  return `🤱 Peito · E ${dur(t.E)} · D ${dur(t.D)}${e.end ? '' : ' · mamando'}`;
+  return ['Peito', `E ${dur(t.E)} · D ${dur(t.D)}${e.end ? '' : ' · mamando'}`];
 }
 
 /* ---------- totais de um dia ---------- */
@@ -109,59 +110,94 @@ function previsao(ultimoSono, dormindo) {
   return `<b>Próxima soneca provável entre ${hora(ultimoSono.end + f.min - folga)} e ${hora(ultimoSono.end + f.max + folga)}</b> (estimativa).<br>${padrao}${placar}<br>Se ela der sinais de sono antes, sigam os sinais.`;
 }
 
-/* ---------- acerto em tempo real (positivo = começou antes) ---------- */
-function ajustar(tipo, min) {
-  const e = aberto(tipo); if (!e) return;
+/* ---------- acerto em tempo real ---------- */
+// Mamada: positivo = começou antes; o tempo entra no peito em uso (ou no último, se pausado).
+function ajustar(min) {
+  const e = aberto('mamada'); if (!e) return;
   let ms = min * MIN;
-  if (tipo === 'mamada') { // o tempo entra no peito em uso (ou no último, se pausado)
-    const t = lados(e), l = e.lado || e.ultimo;
-    ms = Math.max(ms, -t[l]);
-    t[l] += ms;
-    return salvar({ ...e, start: e.start - ms, tE: t.E, tD: t.D, desde: e.lado ? Date.now() : null });
-  }
-  let ini = Math.min(e.start - ms, Date.now());
-  const ant = lista().find(x => x.type === tipo && x.end && x.start < e.start);
-  if (ant && ms > 0) ini = Math.max(ini, Math.min(ant.end, e.start)); // não invade o sono anterior
-  if (ini === e.start) { if (ms > 0) alert('O sono anterior terminou às ' + hora(ant.end) + '.'); return; }
-  salvar({ ...e, start: ini });
+  const t = lados(e), l = e.lado || e.ultimo;
+  ms = Math.max(ms, -t[l]);
+  t[l] += ms;
+  salvar({ ...e, start: e.start - ms, tE: t.E, tD: t.D, desde: e.lado ? Date.now() : null });
 }
-const controles = (e, acao, texto) => `<div class="sub" style="margin-top:10px">${texto}</div><div class="row ajuste">${[-5, -1, 1, 5, 15].map(n =>
+// Sono: o botão move a hora em que dormiu, no relógio (− = mais cedo, + = mais tarde).
+function moverInicioSono(min) {
+  const e = aberto('sono'); if (!e) return;
+  const ant = lista().find(x => x.type === 'sono' && x.end && x.start < e.start);
+  const piso = ant ? Math.min(ant.end, e.start) : -Infinity; // não invade o sono anterior
+  let ini = Math.min(e.start + min * MIN, Date.now());
+  if (ini < piso) { alert('O sono anterior terminou às ' + hora(ant.end) + '.'); ini = piso; }
+  if (ini !== e.start) salvar({ ...e, start: ini });
+}
+const controles = (e, acao, texto) => `<div class="dica">${texto}</div><div class="row">${[-5, -1, 1, 5, 15].map(n =>
   `<button data-a="${acao}" data-v="${n}">${n > 0 ? '+' : '−'}${Math.abs(n)}</button>`).join('')}</div><button class="link" data-a="editar" data-v="${esc(e.id)}">✏️ Acertar o horário exato</button>`;
 
 /* ---------- telas ---------- */
+// botões de acerto do horário: − = mais cedo no relógio, + = mais tarde
+const passos = (acao, pref = '') => `<div class="passos">${[[-60, '−1h'], [-15, '−15'], [-5, '−5'], [-1, '−1'], [1, '+1'], [5, '+5'], [15, '+15'], [60, '+1h']].map(([n, t]) =>
+  `<button data-a="${acao}" data-v="${pref}${n}">${t}</button>`).join('')}</div>`;
+const quando = t => {
+  const dif = Math.round((new Date(t).setHours(0, 0, 0, 0) - meiaNoite()) / DIA);
+  return dif === 0 ? 'hoje' : dif === -1 ? 'ontem' : dif === 1 ? 'amanhã' : new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+};
+const nomeDia = v => v === 0 ? 'Hoje' : v === 1 ? 'Ontem' : new Date(meiaNoite(v)).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit' });
+function idadeTexto() {
+  const d = idadeDias();
+  if (d === null) return 'Preencha o nascimento em Ajustes';
+  if (d < 14) return d + (d === 1 ? ' dia' : ' dias') + ' de vida';
+  if (d < 84) { const s = Math.floor(d / 7), r = d % 7; return `${s} semanas${r ? ` e ${r} ${r === 1 ? 'dia' : 'dias'}` : ''} · ${d} dias de vida`; }
+  const n = new Date(perfil.nasc + 'T00:00'), h = new Date();
+  let m = (h.getFullYear() - n.getFullYear()) * 12 + h.getMonth() - n.getMonth();
+  if (h.getDate() < n.getDate()) m--;
+  return `${m} ${m === 1 ? 'mês' : 'meses'} · ${d} dias de vida`;
+}
+const cab = (cor, ico, tit, sub) => `<div class="cab"><div class="chip ${cor}">${ico}</div><div><div class="tit">${tit}</div><div class="sub">${sub}</div></div></div>`;
+function linha(e) {
+  const m = { sono: ['sono', '😴'], mamada: ['mama', e.modo === 'mamadeira' ? '🍼' : '🤱'], fralda: ['fral', '🧷'] }[e.type], [tit, det] = descrever(e);
+  return `<div class="linha" data-a="editar" data-v="${esc(e.id)}"><span class="h">${hora(e.start)}</span><span class="chip p ${m[0]}">${m[1]}</span><div class="tx"><b>${tit}</b><div class="sub">${det}</div></div></div>`;
+}
+
 function telaHoje() {
   const sono = aberto('sono'), mama = aberto('mamada');
   const ult = t => lista().find(e => e.type === t && e.end);
-  const us = ult('sono'), um = ult('mamada'), uf = ult('fralda'), r = totais(meiaNoite());
-  const ha = (e, campo) => e ? 'há ' + dur(Date.now() - e[campo]) : 'sem registro';
+  const us = ult('sono'), um = ult('mamada'), uf = ult('fralda');
+  const ha = (e, campo) => e ? 'há <b>' + dur(Date.now() - e[campo]) + '</b>' : 'sem registro';
 
   const cSono = sono
-    ? `<div class="card"><div class="sub">Dormindo desde ${hora(sono.start)}</div><div class="timer" data-desde="${sono.start}">${relogio(Date.now() - sono.start)}</div>${controles(sono, 'ajSono', 'Dormiu antes? Some os minutos:')}<button class="sono big" style="width:100%" data-a="acordou">☀️ Acordou</button></div>`
-    : `<div class="card"><div class="sub">Acordada ${us ? 'há ' + dur(Date.now() - us.end) : '(sem registro)'}</div><button class="sono big" style="width:100%;margin-top:8px" data-a="dormiu">😴 Dormiu</button></div>`;
+    ? `<div class="card">${cab('sono', '😴', 'Dormindo', `desde <b>${hora(sono.start)}</b>${quando(sono.start) === 'hoje' ? '' : ' (' + quando(sono.start) + ')'}`)}<div class="timer" data-desde="${sono.start}">${relogio(Date.now() - sono.start)}</div>
+      <div class="dica">Ela dormiu em outro horário? Mova a hora em que dormiu:</div>${passos('ajSono')}
+      <button class="link" data-a="editar" data-v="${esc(sono.id)}">✏️ Acertar início e fim</button>
+      <button class="solido sono big" style="margin-top:0" data-a="acordou">☀️ Acordou</button></div>`
+    : `<div class="card">${cab('sono', '🌙', 'Acordada', us ? 'há <b>' + dur(Date.now() - us.end) + '</b>' : 'sem registro')}
+      <button class="solido sono big" data-a="dormiu">😴 Dormiu agora</button>
+      <div class="row dupla"><button class="link" data-a="soneca">🕐 Registrar soneca que já passou</button>${us ? `<button class="link" data-a="editar" data-v="${esc(us.id)}">✏️ Última: ${hora(us.start)}–${hora(us.end)}</button>` : ''}</div></div>`;
 
   let cMama;
   if (mama) {
     const t = lados(mama);
-    cMama = `<div class="card"><div class="sub">Mamando desde ${hora(mama.start)} ${mama.lado ? '' : '(pausado)'}</div><div class="row" style="margin:8px 0">${['E', 'D'].map(l =>
-      `<button class="big ${mama.lado === l ? 'mama' : ''}" data-a="lado" data-v="${l}">${l === 'E' ? 'Esquerdo' : 'Direito'}<br><span data-lado="${l}">${relogio(t[l])}</span></button>`).join('')}</div>${controles(mama, 'ajMama', 'Começou antes? Some os minutos no peito ' + ((mama.lado || mama.ultimo) === 'E' ? 'esquerdo:' : 'direito:'))}<div class="row"><button data-a="pausa">Pausar</button><button class="mama" data-a="fimMama">Terminar</button></div></div>`;
+    cMama = `<div class="card">${cab('mama', '🤱', 'Mamando', `desde <b>${hora(mama.start)}</b>${mama.lado ? '' : ' · pausado'}`)}<div class="mamando">${['E', 'D'].map(l =>
+      `<button class="${mama.lado === l ? 'on' : ''}" data-a="lado" data-v="${l}">${l === 'E' ? 'Esquerdo' : 'Direito'}<br><span data-lado="${l}">${relogio(t[l])}</span></button>`).join('')}</div>${controles(mama, 'ajMama', 'Começou antes? Some os minutos no peito ' + ((mama.lado || mama.ultimo) === 'E' ? 'esquerdo:' : 'direito:'))}<div class="row" style="margin-top:6px"><button data-a="pausa">Pausar</button><button class="btn-mama" data-a="fimMama">Terminar</button></div></div>`;
   } else {
-    cMama = `<div class="card"><div class="sub">Última mamada ${ha(um, 'start')}${um && um.ultimo ? ' · terminou no ' + (um.ultimo === 'E' ? 'esquerdo' : 'direito') : ''}</div><div class="row" style="margin-top:8px"><button class="mama big" data-a="peito" data-v="E">Peito E</button><button class="mama big" data-a="peito" data-v="D">Peito D</button><button class="mama big" data-a="mamadeira">🍼</button></div></div>`;
+    cMama = `<div class="card">${cab('mama', '🤱', 'Mamada', `última ${ha(um, 'start')}${um && um.ultimo ? ' · terminou no ' + (um.ultimo === 'E' ? 'esquerdo' : 'direito') : ''}`)}<div class="row" style="margin-top:12px"><button class="btn-mama big" data-a="peito" data-v="E">Peito E</button><button class="btn-mama big" data-a="peito" data-v="D">Peito D</button><button class="btn-mama big" data-a="mamadeira">🍼</button></div></div>`;
   }
-  const cFral = `<div class="card"><div class="sub">Última fralda ${ha(uf, 'start')}</div><div class="row" style="margin-top:8px">${[['xixi', 'Xixi'], ['coco', 'Cocô'], ['ambos', 'Ambos']].map(([v, n]) => `<button class="fral big" data-a="fralda" data-v="${v}">${n}</button>`).join('')}</div></div>`;
-  const idade = idadeDias();
-  return `<h1>${esc(perfil.nome || 'Diário do Bebê')}</h1><div class="sub">${idade === null ? 'Preencha o nome e o nascimento em Ajustes' : idade + ' dias de vida'}</div>
-  ${cSono}${cMama}${cFral}
-  <h2>HOJE</h2><div class="card">😴 ${dur(r.dia + r.noite)} <span class="sub">(diurno ${dur(r.dia)}, noturno ${dur(r.noite)})</span><br>🤱 Mamadas: ${r.mamadas} <span class="sub">(E ${dur(r.E)}, D ${dur(r.D)}, mamadeira ${r.ml} ml)</span><br>🧷 Fraldas: ${r.fraldas} <span class="sub">(${r.xixi} com xixi, ${r.coco} com cocô)</span></div>
-  <p class="sub" style="margin-top:12px">${previsao(us, !!sono)}</p>`;
-}
+  const cFral = `<div class="card">${cab('fral', '🧷', 'Fralda', `última ${ha(uf, 'start')}`)}<div class="row" style="margin-top:12px">${[['xixi', 'Xixi'], ['coco', 'Cocô'], ['ambos', 'Ambos']].map(([v, n]) => `<button class="btn-fral big" data-a="fralda" data-v="${v}">${n}</button>`).join('')}</div></div>`;
 
-function telaHist() {
-  const ini = meiaNoite(diaVisto), d = new Date(ini); d.setDate(d.getDate() + 1);
-  const itens = lista().filter(e => e.start >= ini && e.start < d.getTime());
-  return `<h1>Histórico</h1>
-  <div class="row"><button data-a="dia" data-v="1">◀</button><button disabled>${new Date(ini).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })}</button><button data-a="dia" data-v="-1">▶</button></div>
-  <h2>ADICIONAR ALGO QUE JÁ PASSOU</h2><div class="row"><button data-a="add" data-v="sono">Sono</button><button data-a="add" data-v="mamada">Mamada</button><button data-a="add" data-v="fralda">Fralda</button></div>
-  <div class="card">${itens.map(e => `<div class="item" data-a="editar" data-v="${esc(e.id)}"><span>${hora(e.start)}</span><div>${descrever(e)}</div></div>`).join('') || '<span class="sub">Nada registrado neste dia.</span>'}</div>`;
+  // historico do dia, logo abaixo dos botões
+  const ini = meiaNoite(diaVisto), dd = new Date(ini); dd.setDate(dd.getDate() + 1);
+  const itens = lista().filter(e => e.start >= ini && e.start < dd.getTime());
+  const r = totais(ini);
+  const historico = `<h2>Linha do dia</h2>
+  <div class="diaNav"><button data-a="dia" data-v="1" aria-label="Dia anterior">◀</button><div class="nome">${nomeDia(diaVisto)}</div><button data-a="dia" data-v="-1" ${diaVisto ? '' : 'disabled'} aria-label="Próximo dia">▶</button></div>
+  <div class="card" style="margin-top:10px;padding-top:6px;padding-bottom:6px">${itens.map(linha).join('') || '<div class="vazio">Nada registrado neste dia.</div>'}</div>
+  <div class="row add"><button data-a="add" data-v="sono">+ Sono</button><button data-a="add" data-v="mamada">+ Mamada</button><button data-a="add" data-v="fralda">+ Fralda</button></div>
+  <div class="tiles">
+    <div class="tile sono"><div class="n">${dur(r.dia + r.noite)}</div><div class="l">😴 Sono</div><div class="d">dia ${dur(r.dia)}<br>noite ${dur(r.noite)}</div></div>
+    <div class="tile mama"><div class="n">${r.mamadas}</div><div class="l">🤱 Mamadas</div><div class="d">E ${dur(r.E)} · D ${dur(r.D)}<br>🍼 ${r.ml} ml</div></div>
+    <div class="tile fral"><div class="n">${r.fraldas}</div><div class="l">🧷 Fraldas</div><div class="d">${r.xixi} xixi<br>${r.coco} cocô</div></div>
+  </div>`;
+  return `<h1>Malu</h1><div class="sub">${idadeTexto()}</div>
+  ${cSono}${cMama}${cFral}${historico}
+  ${diaVisto ? '' : `<p class="prev">${previsao(us, !!sono)}</p>`}`;
 }
 
 function telaSemana() {
@@ -173,32 +209,69 @@ function telaSemana() {
   <div class="card"><table><tr><th>Dia</th><th>Sono dia</th><th>Sono noite</th><th>Mama­das</th><th>ml</th><th>Xixi</th><th>Cocô</th></tr>${linhas}</table></div>`;
 }
 
+function telaMarcos() {
+  const M = window.MARCOS, d = idadeDias();
+  if (!M) return '<h1>Marcos</h1><div class="card">Não consegui carregar os marcos. Feche e abra o app de novo.</div>';
+  if (d === null) return '<h1>Marcos</h1><div class="card">Preencha a data de nascimento em Ajustes para ver o que esperar em cada fase.</div>';
+  const conteudo = f => f.areas.map(a => `<h4>${esc(a.n)}</h4><ul>${a.i.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`).join('')
+    + (f.dica ? `<div class="dicaf">💡 ${esc(f.dica)}</div>` : '')
+    + `<div class="fontes">Fonte: ${f.fontes.map(s => `<a href="${esc(s.u)}" target="_blank" rel="noopener">${esc(s.t)}</a>`).join(' · ')}</div>`;
+  const aberta = (f, selo, extra) => `<div class="card fase ${extra}"><span class="selo">${selo}</span><h3>${esc(f.titulo)}</h3><div class="sub">${esc(f.sub)}</div>${conteudo(f)}</div>`;
+  const fechada = f => `<details class="card fase"><summary><h3 style="display:inline">${esc(f.titulo)}</h3><div class="sub">${esc(f.sub)}</div></summary>${conteudo(f)}</details>`;
+  let i = M.fases.findIndex(f => d <= f.ate); if (i < 0) i = M.fases.length - 1;
+  const antes = M.fases.slice(0, i).reverse(), prox = M.fases[i + 1], depois = M.fases.slice(i + 2);
+  return `<h1>Marcos</h1><div class="sub">${idadeTexto()}</div><div class="aviso">${esc(M.aviso)}</div>
+  ${aberta(M.fases[i], 'Agora', 'destaque')}
+  ${prox ? aberta(prox, 'Vem aí', '') : ''}
+  ${antes.length ? `<h2>Já passou</h2>${antes.map(fechada).join('')}` : ''}
+  ${depois.length ? `<h2>Mais adiante</h2>${depois.map(fechada).join('')}` : ''}
+  <h2>Para ler</h2><div class="card">${M.leituras.map(l => `<div class="leitura"><a href="${esc(l.u)}" target="_blank" rel="noopener">${esc(l.t)}</a><div class="sub">${esc(l.d)}</div></div>`).join('')}
+  <div class="sub" style="margin-top:10px">Os links foram escolhidos e conferidos à mão. Para trazer matérias novas, é só pedir uma atualização da lista.</div></div>`;
+}
+
 function telaAjustes() {
   const nuvem = !window.FIREBASE_CONFIG ? '<p class="sub">A sincronização entre os dois celulares ainda não foi ligada.</p>'
-    : usuario ? `<p class="sub">Conectado como ${esc(usuario.email)}</p><button data-a="sair">Sair</button>`
-      : '<label>E-mail</label><input id="email" type="email"><label>Senha</label><input id="senha" type="password"><button data-a="entrar" class="sono" style="width:100%;margin-top:10px">Entrar</button>';
-  return `<h1>Ajustes</h1><div class="card"><label>Nome do bebê</label><input id="nome" value="${esc(perfil.nome)}"><label>Data de nascimento</label><input id="nasc" type="date" value="${esc(perfil.nasc)}"><button data-a="perfil" style="width:100%;margin-top:10px">Salvar</button></div>
-  <div class="card"><b>Sincronização</b><p class="sub">${esc(status)}</p>${nuvem}</div>
-  <div class="card"><b>Cópia de segurança</b><div class="row" style="margin-top:8px"><button data-a="exportar">Salvar cópia</button><button data-a="importar">Restaurar</button></div><input id="arq" type="file" accept=".json" hidden></div>`;
+    : usuario ? `<p class="sub">Conectado como ${esc(usuario.email)}</p><button data-a="sair" style="margin-top:8px">Sair</button>`
+      : '<label>E-mail</label><input id="email" type="email"><label>Senha</label><input id="senha" type="password"><button data-a="entrar" class="btn-sono" style="width:100%;margin-top:12px">Entrar</button>';
+  return `<h1>Ajustes</h1><div class="card"><div class="tit">Sobre a Malu</div><label>Nome completo</label><input id="nome" value="${esc(perfil.nome)}"><label>Data de nascimento</label><input id="nasc" type="date" value="${esc(perfil.nasc)}"><button data-a="perfil" class="btn-sono" style="width:100%;margin-top:12px">Salvar</button></div>
+  <div class="card"><div class="tit">Sincronização</div><p class="sub" style="margin-top:4px">${esc(status)}</p>${nuvem}</div>
+  <div class="card"><div class="tit">Cópia de segurança</div><p class="sub" style="margin:4px 0 10px">Guarda todos os registros num arquivo no celular.</p><div class="row"><button data-a="exportar">Salvar cópia</button><button data-a="importar">Restaurar</button></div><input id="arq" type="file" accept=".json" hidden></div>`;
 }
 
 function desenhar() {
-  const foco = document.activeElement;
+  const foco = document.activeElement, app = $('#app');
   if (aba === 'ajustes' && foco && foco.tagName === 'INPUT') return;
-  $('#app').innerHTML = { hoje: telaHoje, hist: telaHist, semana: telaSemana, ajustes: telaAjustes }[aba]();
+  if (aba === 'marcos' && app.dataset.tela === 'marcos') return; // não fecha o que a pessoa abriu
+  app.dataset.tela = aba;
+  app.innerHTML = { hoje: telaHoje, semana: telaSemana, marcos: telaMarcos, ajustes: telaAjustes }[aba]();
 }
 
 /* ---------- formulário de edição ---------- */
+const lerCampo = id => { const v = $(id) && $(id).value; return v ? new Date(v).getTime() : null; };
+function atualizaTempos() {
+  const a = lerCampo('#f-ini'), b = lerCampo('#f-fim');
+  const tt = t => t ? `${hora(t)} <small>${quando(t)}</small>` : '<small>ainda dormindo</small>';
+  if ($('#t-ini')) $('#t-ini').innerHTML = tt(a);
+  if ($('#t-fim')) {
+    $('#t-fim').innerHTML = tt(b);
+    $('#t-dur').textContent = a && b ? (b > a ? 'Dormiu por ' + dur(b - a) : 'O fim precisa ser depois do início') : '';
+  }
+}
 function formulario(e, ehNovo) {
   const t = lados(e), op = (v, n, atual) => `<option value="${v}" ${v === atual ? 'selected' : ''}>${n}</option>`;
-  let campos = `<label>Início</label><input type="datetime-local" id="f-ini" value="${paraInput(e.start)}">`;
-  if (e.type === 'sono') campos += `<label>Fim (vazio = ainda dormindo)</label><input type="datetime-local" id="f-fim" value="${paraInput(e.end)}">`;
-  if (e.type === 'fralda') campos += `<label>Tipo</label><select id="f-tipo">${op('xixi', 'Xixi', e.tipo)}${op('coco', 'Cocô', e.tipo)}${op('ambos', 'Ambos', e.tipo)}</select>`;
-  if (e.type === 'mamada' && e.modo === 'mamadeira') campos += `<label>Volume (ml)</label><input type="number" inputmode="numeric" min="0" id="f-ml" value="${esc(e.ml)}"><label>Leite</label><select id="f-leite">${op('Leite materno', 'Leite materno', e.leite)}${op('Fórmula', 'Fórmula', e.leite)}</select>`;
-  if (e.type === 'mamada' && e.modo === 'peito') campos += `<div class="row"><div><label>Esquerdo (min)</label><input type="number" min="0" id="f-e" value="${Math.round(t.E / MIN)}"></div><div><label>Direito (min)</label><input type="number" min="0" id="f-d" value="${Math.round(t.D / MIN)}"></div></div>`;
+  const sono = e.type === 'sono';
+  const titulo = { sono: 'Sono', mamada: e.modo === 'mamadeira' ? 'Mamadeira' : 'Peito', fralda: 'Fralda' }[e.type];
+  let corpo = `<div class="tbloco"><div class="trot">${sono ? 'Dormiu às' : 'Horário'}</div><div class="thora" id="t-ini"></div>${passos('passo', 'ini:')}</div>`;
+  if (sono) corpo += `<div class="tbloco"><div class="trot">Acordou às</div><div class="thora" id="t-fim"></div>${passos('passo', 'fim:')}<div class="extras"><button data-a="fimAgora">Agora</button><button data-a="fimVazio">Ainda dormindo</button></div></div><div class="durou" id="t-dur"></div>`;
+  if (e.type === 'fralda') corpo += `<label>Tipo</label><select id="f-tipo">${op('xixi', 'Xixi', e.tipo)}${op('coco', 'Cocô', e.tipo)}${op('ambos', 'Ambos', e.tipo)}</select>`;
+  if (e.type === 'mamada' && e.modo === 'mamadeira') corpo += `<label>Volume (ml)</label><input type="number" inputmode="numeric" min="0" id="f-ml" value="${esc(e.ml)}"><label>Leite</label><select id="f-leite">${op('Leite materno', 'Leite materno', e.leite)}${op('Fórmula', 'Fórmula', e.leite)}</select>`;
+  if (e.type === 'mamada' && e.modo === 'peito') corpo += `<div class="row"><div><label>Esquerdo (min)</label><input type="number" min="0" id="f-e" value="${Math.round(t.E / MIN)}"></div><div><label>Direito (min)</label><input type="number" min="0" id="f-d" value="${Math.round(t.D / MIN)}"></div></div>`;
+  corpo += `<details class="exato"><summary>Digitar o horário exato</summary><label>${sono ? 'Início' : 'Horário'}</label><input type="datetime-local" id="f-ini" value="${paraInput(e.start)}">${sono ? `<label>Fim (vazio = ainda dormindo)</label><input type="datetime-local" id="f-fim" value="${paraInput(e.end)}">` : ''}</details>`;
   const dlg = $('#dlg');
-  dlg.innerHTML = `<b>${{ sono: 'Sono', mamada: e.modo === 'mamadeira' ? 'Mamadeira' : 'Peito', fralda: 'Fralda' }[e.type]}</b>${campos}<div class="row" style="margin-top:14px">${ehNovo ? '' : '<button id="f-del">Apagar</button>'}<button id="f-x">Cancelar</button><button id="f-ok" class="sono">Salvar</button></div>`;
+  dlg.innerHTML = `<div class="tit">${titulo}</div><div class="sub">${ehNovo ? 'Novo registro' : 'Acertar registro'}</div>${corpo}<div class="row" style="margin-top:16px">${ehNovo ? '' : '<button id="f-del">Apagar</button>'}<button id="f-x">Cancelar</button><button id="f-ok" class="btn-sono">Salvar</button></div>`;
+  dlg.oninput = atualizaTempos;
   dlg.showModal();
+  atualizaTempos();
   $('#f-x').onclick = () => dlg.close();
   if (!ehNovo) $('#f-del').onclick = () => { if (confirm('Apagar este registro?')) { salvar({ ...e, deleted: true, end: e.end || Date.now() }); dlg.close(); } };
   const antes = id => $(id) && $(id).value, orig = { ini: antes('#f-ini'), fim: antes('#f-fim'), e: antes('#f-e'), d: antes('#f-d') };
@@ -212,6 +285,9 @@ function formulario(e, ehNovo) {
       const v = $('#f-fim').value;
       if (mudou('#f-fim', 'fim')) n.end = v ? new Date(v).getTime() : null;
       if (n.end && n.end <= ini) return alert('O fim precisa ser depois do início.');
+      if (n.end && n.end > Date.now() + 5 * MIN) return alert('Confira o horário em que ela acordou: está no futuro.');
+      const outro = aberto('sono');
+      if (!n.end && outro && outro.id !== e.id) return alert('Já existe um sono em andamento. Termine-o antes.');
     } else if (e.type === 'fralda') { n.tipo = $('#f-tipo').value; n.end = ini; }
     else if (e.modo === 'mamadeira') { n.ml = +$('#f-ml').value || 0; n.leite = $('#f-leite').value; n.end = ini; }
     else if (!atual.end && !ehNovo) { // em andamento: continua contando
@@ -241,8 +317,17 @@ const acoes = {
   peito: l => aberto('mamada') || salvar(novo({ type: 'mamada', modo: 'peito', start: Date.now(), end: null, tE: 0, tD: 0, lado: l, desde: Date.now(), ultimo: l })),
   lado: l => salvar(troca(aberto('mamada'), l)),
   pausa: () => salvar(troca(aberto('mamada'), null)),
-  ajSono: v => ajustar('sono', +v),
-  ajMama: v => ajustar('mamada', +v),
+  ajSono: v => moverInicioSono(+v),
+  ajMama: v => ajustar(+v),
+  soneca: () => formulario(novo({ type: 'sono', start: Date.now() - 60 * MIN, end: Date.now() }), true),
+  passo: v => { // botões do editor: move só o início OU só o fim
+    const [campo, n] = v.split(':'), inp = $('#f-' + campo);
+    const base = inp.value ? new Date(inp.value).getTime() : Date.now();
+    inp.value = paraInput(Math.min(base + (+n) * MIN, Date.now() + 5 * MIN));
+    atualizaTempos();
+  },
+  fimAgora: () => { $('#f-fim').value = paraInput(Date.now()); atualizaTempos(); },
+  fimVazio: () => { $('#f-fim').value = ''; atualizaTempos(); },
   fimMama: () => salvar({ ...troca(aberto('mamada'), null), end: Date.now() }),
   mamadeira: () => formulario(novo({ type: 'mamada', modo: 'mamadeira', start: Date.now(), ml: '', leite: 'Fórmula' }), true),
   fralda: v => salvar(novo({ type: 'fralda', tipo: v, start: Date.now(), end: Date.now() })),
@@ -281,7 +366,7 @@ const acoes = {
 document.addEventListener('click', ev => {
   const nav = ev.target.closest('[data-aba]');
   if (nav) {
-    aba = nav.dataset.aba; diaVisto = 0;
+    aba = nav.dataset.aba; diaVisto = 0; $('#app').dataset.tela = '';
     document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b === nav));
     document.activeElement.blur(); desenhar(); return;
   }
